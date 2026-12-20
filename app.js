@@ -8,7 +8,7 @@
   const BRAND_ORG = '武汉大功率机车检修段';
   const BRAND_PRODUCT = '食堂收货管理系统M1';
   const APP_NAME = BRAND_ORG + BRAND_PRODUCT;
-  const APP_VERSION = '20261128025834-e7a96594';
+  const APP_VERSION = '20261220103210-8bee97a7';
   const VERSION_URL = 'version.json';
   const DB_NAME = 'canteen_mobile';
   const DB_VERSION = 2;
@@ -61,6 +61,8 @@
     view: 'home',
     selectedId: null,
     search: '',
+    listScrollY: null,
+    searchScrollY: null,
     lastZip: null,
     lastZipc: null,
     zipName: '',
@@ -327,6 +329,13 @@
     return state.items.filter((i) => (i.receiveRemark || '').trim()).length;
   }
   function getItem(id) { return state.items.find((i) => i.id === id) || null; }
+  function itemMatchesSearch(item, keyword) {
+    if (window.CanteenSearch && typeof window.CanteenSearch.matches === 'function') {
+      return window.CanteenSearch.matches(item, keyword);
+    }
+    const q = String(keyword || '').trim().toLowerCase();
+    return !q || (item.name + ' ' + item.code + ' ' + item.lineNo).toLowerCase().includes(q);
+  }
   function taskProgress() {
     const total = state.items.length;
     const done = doneCount();
@@ -597,6 +606,7 @@
     else if (state.view === 'export') renderExport(view);
     else { state.view = 'home'; renderHome(view); }
     if (!$('#update-bar')?.hidden && canAutoReload()) scheduleUpdateReload();
+    syncKeyboardInset();
   }
 
   function renderSetup(view) {
@@ -722,17 +732,55 @@
       <p class="small muted" style="text-align:center">${isFile ? '离线单文件版：不需要网站，也不需要联网；请及时导出收货包。' : storageIssue ? '本地存储未启用：请保持页面打开，导出后再关闭。' : 'iPhone 可“添加到主屏幕”。'}</p>`;
   }
 
+  function currentScrollY() {
+    return Math.max(0, window.scrollY || 0);
+  }
+
+  function resetListScrollMemory() {
+    state.listScrollY = null;
+    state.searchScrollY = null;
+  }
+
+  function restoreListScroll() {
+    const y = state.search.trim() ? state.searchScrollY : state.listScrollY;
+    if (!Number.isFinite(y)) return;
+    window.scrollTo(0, y);
+  }
+
+  function showFirstSearchResult() {
+    const first = $('#view .list .item');
+    if (!first) { window.scrollTo(0, 0); return; }
+    const heading = first.parentElement && first.parentElement.previousElementSibling;
+    const anchor = heading || first;
+    const y = anchor.getBoundingClientRect().top + window.scrollY - 10;
+    window.scrollTo(0, Math.max(0, Math.round(y)));
+  }
+
+  let viewportFrame = 0;
+  function applyKeyboardInset() {
+    viewportFrame = 0;
+    const vv = window.visualViewport;
+    const search = $('#search');
+    let bottom = 0;
+    if (search && document.activeElement === search && vv && Math.abs(vv.scale - 1) < 0.01) {
+      const covered = window.innerHeight - vv.height - vv.offsetTop;
+      if (covered > 80) bottom = Math.ceil(covered);
+    }
+    document.documentElement.style.setProperty('--keyboard-inset', bottom + 'px');
+    document.documentElement.classList.toggle('keyboard-open', bottom > 0);
+  }
+  function syncKeyboardInset() {
+    if (viewportFrame) return;
+    viewportFrame = requestAnimationFrame(applyKeyboardInset);
+  }
+
   function renderList(view) {
     const t = state.task;
     if (!t) { state.view = 'home'; render(); return; }
     setHeader('收货', '');
     const p = taskProgress();
-    const keyword = state.search.trim().toLowerCase();
-    const match = (i) => {
-      if (!keyword) return true;
-      return (i.name + ' ' + i.code + ' ' + i.lineNo).toLowerCase().includes(keyword);
-    };
-    const visible = state.items.filter(match);
+    const keyword = state.search.trim();
+    const visible = state.items.filter((i) => itemMatchesSearch(i, keyword));
     const pending = visible.filter((i) => !itemDone(i));
     const done = visible.filter((i) => itemDone(i));
     const itemHtml = (i) => {
@@ -775,13 +823,13 @@
         <div class="progress"><i style="width:${p.pct}%"></i></div>
         <div class="receive-time-row"><span>收货时间 <strong>${formatPhotoTime(t.timeToken)}</strong></span><button class="link-btn" data-action="edit-time">修改</button></div>
       </div>
-      <div class="toolbar">
-        <div class="search"><span>⌕</span><input id="search" type="search" placeholder="搜索品名 / 编号" value="${esc(state.search)}"></div>
-      </div>
       ${pending.length ? `<div class="group-title">待处理 ${pending.length}</div><div class="list">${pending.map(itemHtml).join('')}</div>` : ''}
       ${done.length ? `<div class="group-title">已完成 ${done.length}</div><div class="list">${done.map(itemHtml).join('')}</div>` : ''}
-      ${!visible.length ? '<div class="empty"><div class="big">⌕</div>没有匹配的货品</div>' : ''}
-      <div class="bottom-bar"><div class="bottom-inner">
+      ${!visible.length ? '<div class="empty"><div class="big">⌕</div>没有匹配的货品<p class="small muted" style="margin:8px 0 0">可试品名、编号或拼音首字母。</p></div>' : ''}
+      <div class="bottom-bar list-dock"><div class="bottom-inner">
+        <div class="toolbar">
+          <div class="search"><span>⌕</span><input id="search" type="search" placeholder="品名 / 编号 / 首字母" value="${esc(state.search)}" aria-label="搜索货品"></div>
+        </div>
         <button class="btn primary block" data-action="submit" ${allDone() ? '' : 'disabled'}>完成收货${allDone() ? '' : `（还差 ${state.items.length - doneCount()} 项）`}</button>
       </div></div>`;
   }
@@ -1158,6 +1206,7 @@
       state.photos = [];
       state.view = 'list';
       state.search = '';
+      resetListScrollMemory();
       state.lastZip = null;
       state.lastZipc = null;
       state.zipName = '';
@@ -1266,6 +1315,7 @@
       state.photos = photos;
       state.view = 'list';
       state.search = '';
+      resetListScrollMemory();
       state.lastZip = null;
       state.lastZipc = null;
       state.zipName = '';
@@ -1580,6 +1630,7 @@
       await persist();
       state.view = 'list';
       state.search = '';
+      resetListScrollMemory();
     } finally { unbusy(); }
     render();
     toast('已恢复 ' + state.items.length + ' 项、' + state.photos.length + ' 张照片');
@@ -2119,9 +2170,11 @@
     }
     if (action === 'close-modal' || action === 'modal-backdrop') { closeModal(); return; }
     if (action === 'resume' || action === 'open-export') { state.view = action === 'open-export' ? 'export' : 'list'; render(); return; }
-    if (action === 'back-list') { state.view = 'list'; render(); return; }
+    if (action === 'back-list') { state.view = 'list'; render(); restoreListScroll(); return; }
     if (action === 'open-photos') {
       const startCamera = el.dataset.camera === '1';
+      if (state.search.trim()) state.searchScrollY = currentScrollY();
+      else state.listScrollY = currentScrollY();
       state.selectedId = id || el.dataset.id;
       if (!getItem(state.selectedId)) return;
       state.view = 'photos';
@@ -2183,7 +2236,12 @@
       if (!item.short && !photosFor(item.id).length) { toast('至少拍 1 张照片'); return; }
       refreshItem(item);
       state.view = 'list';
+      state.search = '';
       render();
+      const search = $('#search');
+      if (search) search.focus({ preventScroll: true });
+      restoreListScroll();
+      syncKeyboardInset();
       return;
     }
     if (action === 'submit') { openSubmit(); return; }
@@ -2258,19 +2316,39 @@
 
   document.addEventListener('input', (e) => {
     if (e.target.id === 'search') {
+      const hadKeyword = !!state.search.trim();
+      if (!hadKeyword) state.listScrollY = currentScrollY();
       state.search = e.target.value;
+      state.searchScrollY = null;
       const pos = e.target.selectionStart;
       render();
       const s = $('#search');
-      if (s) { s.focus(); s.setSelectionRange(pos, pos); }
+      if (s) {
+        s.focus({ preventScroll: true });
+        s.setSelectionRange(pos, pos);
+        if (state.search.trim()) showFirstSearchResult();
+        else if (hadKeyword) restoreListScroll();
+        syncKeyboardInset();
+      }
     }
   });
 
+  window.addEventListener('resize', syncKeyboardInset);
+  window.addEventListener('orientationchange', syncKeyboardInset);
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', syncKeyboardInset);
+    window.visualViewport.addEventListener('scroll', syncKeyboardInset);
+  }
+  document.addEventListener('focusin', syncKeyboardInset);
+  document.addEventListener('focusout', syncKeyboardInset);
+
   $('#back-btn').addEventListener('click', () => {
+    const restoreScroll = state.view === 'photos';
     if (state.view === 'photos') state.view = 'list';
     else if (state.view === 'export') state.view = state.task && state.task.status === 'submitted' ? 'home' : 'list';
     else state.view = 'home';
     render();
+    if (restoreScroll) restoreListScroll();
   });
   $('#file-note').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; importNoteFile(f); });
   $('#file-zip').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; restoreZip(f); });

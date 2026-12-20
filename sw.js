@@ -1,13 +1,15 @@
 /* 离线缓存：应用壳 + 本地 vendor；不缓存任何业务数据。 */
-const CACHE = 'canteen-mobile-20261128025834-e7a96594';
+const CACHE = 'canteen-mobile-20261220103210-8bee97a7';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
   './app.js',
+  './search.js',
   './parser.js',
   './workbook.js',
   './manifest.webmanifest',
+  './vendor/pinyin-pro.min.js',
   './vendor/xlsx.bundle.js',
   './vendor/cpexcel.js',
   './vendor/fflate.umd.js',
@@ -39,7 +41,7 @@ self.addEventListener('activate', (event) => {
 });
 
 function isNetworkFirst(pathname) {
-  return /\/(?:app|parser|workbook)\.js$/.test(pathname) ||
+  return /\/(?:app|parser|workbook|search)\.js$/.test(pathname) ||
     /\/styles\.css$/.test(pathname) ||
     /\/index\.html$/.test(pathname) ||
     pathname.endsWith('/');
